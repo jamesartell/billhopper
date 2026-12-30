@@ -89,7 +89,7 @@ def update(root, items):
             try: files[p] = json.load(open(p, encoding="utf-8"))
             except FileNotFoundError: files[p] = {}
         old = files[p].get(str(n)); new = {"d": rank[0], "v": x.get("actionDesc") or "", **m}
-        if old != new and (not old or new["d"] >= old["d"]): files[p][str(n)] = new; changed += 1
+        if old != new and (not old or "f" not in old or new["d"] >= old["d"]): files[p][str(n)] = new; changed += 1
     os.makedirs(os.path.join(root, "sum"), exist_ok=True)
     for p, rows in files.items():
         with open(p, "w", encoding="utf-8") as f: f.write("{\n" + ",\n".join(f'"{k}":{json.dumps(rows[k], ensure_ascii=False, separators=(",", ":"))}' for k in sorted(rows, key=int)) + "\n}\n")

@@ -4,6 +4,7 @@ on:
     - {cron: "9 1,13,20 * * *"}  # everything, then phone alerts: about 8 a.m., 3 p.m. and 8 p.m. Eastern in winter, an hour later in summer
     - {cron: "7 11,16,18,22 * * *"}  # only the weekly schedule, in between
   workflow_dispatch:
+    inputs: {outlines: {description: "Only read bill texts for outlines, this many (leave empty for a normal update)", type: number}}
   push: {branches: [main], paths: ["site/**"]}
 permissions: {contents: write, pages: write, id-token: write}
 jobs:
@@ -19,7 +20,7 @@ jobs:
       - env: {CONGRESS_API_KEY: "${{ secrets.CONGRESS_API_KEY }}"}
         run: |
           pip install pyyaml
-          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || '' }}
+          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || inputs.outlines && format('--outlines {0}', inputs.outlines) || '' }}
           git config user.name "data refresh"
           git config user.email "actions@users.noreply.github.com"
           git add site/data

@@ -8,10 +8,11 @@ because the President can still sign its last bills in January.
 import http.client, json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-import alerts as N, approps as A, summaries as S, transform as T, week as W
+import alerts as N, approps as A, outlines as O, summaries as S, transform as T, week as W
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "data")
 KEY = os.environ.get("CONGRESS_API_KEY", "")
+OUTLINES = int(os.environ.get("OUTLINES_PER_RUN", "1500"))  # bills whose text is read for an outline
 DETAILS = int(os.environ.get("DETAILS_PER_RUN", "3000"))  # sponsor lookups; the API allows 5,000 calls an hour
 API, GH = "https://api.congress.gov/v3", "https://raw.githubusercontent.com/unitedstates/congress-legislators/main"
 AGENCIES = sorted({a for s in A.SUBS for a in s[4]})
@@ -70,6 +71,11 @@ def congress_on(d):
     y = d.year if d >= date(d.year, 1, 4) else d.year - 1
     return (y - 1789) // 2 + 1, 1 if y % 2 else 2
 
+def outline(cong, base, rows, limit):
+    note("outlines")
+    try: O.update(os.path.join(OUT, base), rows, cong, lambda u: fetch(u, 4), together, limit, date.today())
+    except Exception as e: print(f"Outlines skipped this time ({type(e).__name__}: {e})")
+
 def one_congress(cong, sess, base, boards, today):
     """Bills, votes and the appropriations boards for one Congress, saved under `base`."""
     first = 1787 + 2 * cong; meta = load(base + "meta", {})
@@ -91,6 +97,7 @@ def one_congress(cong, sess, base, boards, today):
     try: got = list(pages(f"summaries/{cong}", "summaries", **since)); print(f"{cong}: {len(got)} summaries read, {S.update(os.path.join(OUT, base), got)} bills changed"); have = True
     except Exception as e: have = False; print(f"Summaries skipped this time ({type(e).__name__})")
     for r in rows.values(): r.pop("sm", None)
+    outline(cong, base, list(rows.values()), OUTLINES)
     first_save = lambda: save(base + "bills", sorted(rows.values(), key=lambda r: (r["d"], r["n"]), reverse=True))
 
     note("votes"); title = {f"{t}-{n}": r["h"] for (t, n), r in rows.items()}; vid = lambda ch, s, n: f"{ch}{s}-{n}"
@@ -169,6 +176,7 @@ def main(today=None):
 
 if __name__ == "__main__":
     if "--week" in sys.argv: this_week()
+    elif "--outlines" in sys.argv: m = load("meta", {}); outline(m["congress"], "", load("bills", []), int(sys.argv[sys.argv.index("--outlines") + 1]))
     else:
         before = held(); main(); note("weekly schedule"); this_week(); note("finished")
         with open(os.path.join(OUT, "..", "..", ".changes.json"), "w", encoding="utf-8") as f: json.dump(N.changes(before, held(), datetime.now(W.ET_ZONE).date()), f)
