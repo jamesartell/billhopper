@@ -3,6 +3,7 @@ on:
   schedule:
     - {cron: "9 1,13,20 * * *"}  # everything, then phone alerts: about 8 a.m., 3 p.m. and 8 p.m. Eastern in winter, an hour later in summer
     - {cron: "7 11,16,18,22 * * *"}  # only the weekly schedule, in between
+    - {cron: "39 2,14,21 * * *"}  # backup, 90 minutes after each full update: runs only if that one was skipped
   workflow_dispatch:
     inputs: {outlines: {description: "Only read bill texts for outlines, this many (leave empty for a normal update)", type: number}}
   push: {branches: [main], paths: ["site/**"]}
@@ -15,29 +16,37 @@ jobs:
     concurrency: {group: refresh}
     steps:
       - uses: actions/checkout@v4
+        with: {ref: "${{ github.ref_name }}"}  # the newest data, even if this run waited for another to finish
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - env: {CONGRESS_API_KEY: "${{ secrets.CONGRESS_API_KEY }}"}
         run: |
           pip install pyyaml
-          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || inputs.outlines && format('--outlines {0}', inputs.outlines) || '' }}
+          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || github.event.schedule == '39 2,14,21 * * *' && '--backup' || inputs.outlines && format('--outlines {0}', inputs.outlines) || '' }}
           git config user.name "data refresh"
           git config user.email "actions@users.noreply.github.com"
-          git add site/data
+          git add -A site/data alerts-queue.json last-full.json
           git diff --cached --quiet && exit 0
           git commit -m "Refresh data"
           for i in 1 2 3; do git pull --rebase origin "$GITHUB_REF_NAME" && git push && exit 0; sleep 5; done
           exit 1
-      # Runs only when alerts are set up. A problem here never stops the site from updating.
-      - if: github.event.schedule != '7 11,16,18,22 * * *'
-        continue-on-error: true
+      # Sends what is waiting in the queue. A problem here never stops the site from updating, and unsent alerts wait for the next run.
+      - continue-on-error: true
         env:
           SUPABASE_SECRET_KEY: "${{ secrets.SUPABASE_SECRET_KEY }}"
           VAPID_PRIVATE_KEY: "${{ secrets.VAPID_PRIVATE_KEY }}"
         run: |
+          if [ "$(tr -d '[:space:]' < alerts-queue.json)" = "[]" ]; then echo "No alerts waiting."; exit 0; fi
           if [ -z "$SUPABASE_SECRET_KEY" ] || [ -z "$VAPID_PRIVATE_KEY" ]; then echo "Phone alerts are not set up."; exit 0; fi
-          pip install pywebpush
+          pip install -q pywebpush
           python scripts/alerts.py
+          git config user.name "data refresh"
+          git config user.email "actions@users.noreply.github.com"
+          git add alerts-queue.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "Alerts sent"
+          for i in 1 2 3; do git pull -q --rebase origin "$GITHUB_REF_NAME" && git push -q && exit 0; sleep 5; done
+          exit 1
   # Publishes what is in the repository. On a manual or daily run it goes out twice: at once, then again after the refresh.
   publish-now:
     if: github.event_name != 'schedule'

@@ -7,7 +7,7 @@ because the President can still sign its last bills in January.
 """
 import http.client, json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import alerts as N, approps as A, outlines as O, summaries as S, transform as T, week as W
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "data")
@@ -174,9 +174,17 @@ def main(today=None):
     us, fy = "https://api.usaspending.gov/api/v2/agency", load("meta", {})["fy"]
     save("spending", T.spending({a: json.loads(fetch(f"{us}/{a}/budgetary_resources/")) for a in AGENCIES}, {a: json.loads(fetch(f"{us}/{a}/federal_account/?fiscal_year={fy}&limit=10") or "{}") for a in AGENCIES}))
 
+LAST = os.path.join(OUT, "..", "..", "last-full.json")
+def hours_since():
+    """Hours since a full update last finished."""
+    try: return (datetime.now(timezone.utc) - datetime.fromisoformat(json.load(open(LAST))["finished"])).total_seconds() / 3600
+    except (FileNotFoundError, ValueError, KeyError): return 1e6
+
 if __name__ == "__main__":
     if "--week" in sys.argv: this_week()
+    elif "--backup" in sys.argv and hours_since() < 3: print(f"The full update already ran {hours_since():.1f} hours ago, so this backup has nothing to do.")
     elif "--outlines" in sys.argv: m = load("meta", {}); outline(m["congress"], "", load("bills", []), int(sys.argv[sys.argv.index("--outlines") + 1]))
     else:
         before = held(); main(); note("weekly schedule"); this_week(); note("finished")
-        with open(os.path.join(OUT, "..", "..", ".changes.json"), "w", encoding="utf-8") as f: json.dump(N.changes(before, held(), datetime.now(W.ET_ZONE).date()), f)
+        N.add(N.changes(before, held(), datetime.now(W.ET_ZONE).date()))
+        with open(LAST, "w") as f: json.dump({"finished": datetime.now(timezone.utc).isoformat()}, f)
