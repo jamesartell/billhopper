@@ -5,7 +5,7 @@ First run pulls every bill of the current Congress. Later runs pull only what ch
 When a new Congress begins, the old one moves to site/data/archive/<number>/ and keeps updating until April,
 because the President can still sign its last bills in January.
 """
-import json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
+import http.client, json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta
 import alerts as N, approps as A, transform as T, week as W
 
@@ -16,16 +16,28 @@ API, GH = "https://api.congress.gov/v3", "https://raw.githubusercontent.com/unit
 AGENCIES = sorted({a for s in A.SUBS for a in s[4]})
 OWN = ["meta", "bills", "members", "committees", "votes", "positions", "voters"]
 
-def fetch(url):
-    for n in range(4):
+def fetch(url, tries=7):
+    """Reads one address. Busy servers and dropped connections are tried again, waiting longer each time."""
+    for n in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "billhopper"}), timeout=60) as r: return r.read().decode("utf-8", "replace")
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "billhopper"}), timeout=90) as r: return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             if e.code == 404: return None
-            if e.code not in (429, 500, 502, 503, 504) or n == 3: raise
-        except (urllib.error.URLError, TimeoutError):
-            if n == 3: raise
-        time.sleep((60 if n else 10) * (n + 1))
+            if e.code not in (429, 500, 502, 503, 504) or n == tries - 1: raise
+            wait = 60 * (n + 1) if e.code == 429 else 5 * 2 ** n
+        except (OSError, http.client.HTTPException):  # includes timeouts, resets and answers that stop halfway
+            if n == tries - 1: raise
+            wait = 5 * 2 ** n
+        time.sleep(min(wait, 300))
+
+missed = []
+def soft(what, f, other):
+    """For one record out of thousands: if it cannot be read, skip it and get it next time. Many in a row means something is really wrong."""
+    try: got = f(); missed[:] = []; return got
+    except Exception as e:
+        missed.append(what); print(f"Skipped {what} ({type(e).__name__})")
+        if len(missed) >= 8: raise
+        return other
 
 def api(path, **q):
     t = fetch(f"{API}/{path}?{urllib.parse.urlencode({'format': 'json', 'limit': 250, 'api_key': KEY, **q})}")
@@ -63,7 +75,7 @@ def one_congress(cong, sess, base, boards, today):
         k = (b["type"], int(b["number"])); rows[k] = T.bill_row(b, cm, rows.get(k)); changed.append(k)
     total = api(f"bill/{cong}", limit=1).get("pagination", {}).get("count", len(rows))
     todo = sorted((k for k in rows if "co" not in rows[k]), key=lambda k: -rows[k]["s"]) if full else list(dict.fromkeys(changed + [k for k, r in rows.items() if "co" not in r]))
-    for t, n in todo[:DETAILS]: T.add_detail(rows[(t, n)], api(f"bill/{cong}/{t.lower()}/{n}").get("bill", {}))
+    for t, n in todo[:DETAILS]: (lambda d: d and T.add_detail(rows[(t, n)], d))(soft(f"{t} {n}", lambda: api(f"bill/{cong}/{t.lower()}/{n}").get("bill", {}), {}))
     for s in pages(f"summaries/{cong}", "summaries", **({} if full else q)):
         r = rows.get((s["bill"]["type"], int(s["bill"]["number"])))
         if r: r["sm"] = re.sub(r"<[^>]+>", "", s["text"])[:1200]
@@ -77,13 +89,13 @@ def one_congress(cong, sess, base, boards, today):
         for v in pages(f"house-vote/{cong}/{s}", "houseRollCallVotes"):
             k = vid("H", s, v["rollCallNumber"])
             if k in pos: continue
-            x = fetch(f"https://clerk.house.gov/evs/{year}/roll{v['rollCallNumber']:03d}.xml")
+            x = soft(f"House vote {v['rollCallNumber']}", lambda: fetch(f"https://clerk.house.gov/evs/{year}/roll{v['rollCallNumber']:03d}.xml"), None)
             if x: votes[k], who = T.house_roll(x, s); pos[k] = {"id": k, "p": rolls.pack("H", who)}
         menu = fetch(f"{lisroot}/roll_call_lists/vote_menu_{cong}_{s}.xml")
         for v in T.senate_menu(menu, year, s) if menu and "<vote_summary" in menu else []:
             k = vid("S", s, v["n"]); votes[k] = v
             if k not in pos:
-                x = fetch(f"{lisroot}/roll_call_votes/vote{cong}{s}/vote_{cong}_{s}_{v['n']:05d}.xml")
+                x = soft(f"Senate vote {v['n']}", lambda: fetch(f"{lisroot}/roll_call_votes/vote{cong}{s}/vote_{cong}_{s}_{v['n']:05d}.xml"), None)
                 if x: pos[k] = {"id": k, "p": rolls.pack("S", T.senate_positions(x, lis))}
     for v in votes.values(): v["h"] = v["h"] or title.get(v["b"], "")
     ordered = sorted(votes.values(), key=lambda v: (v["d"], v["ch"], v["n"]), reverse=True)
@@ -93,7 +105,7 @@ def one_congress(cong, sess, base, boards, today):
     for (t, n), r in rows.items():  # a veto is only certain from the full action list, so ask for it where one is likely
         k = f"{t}-{n}"
         if k not in vetoes and not (r.get("z") or {}).get("d") and (k in ov or re.search("veto", r["a"], re.I) or r.get("z") or r["s"] == 3 and k in fresh and not full):
-            z = T.veto_from(pages(f"bill/{cong}/{t.lower()}/{n}/actions", "actions"))
+            z = soft(f"actions of {t} {n}", lambda: T.veto_from(list(pages(f"bill/{cong}/{t.lower()}/{n}/actions", "actions"))), None)
             if z: vetoes[k] = z
     T.outcomes(rows.values(), ordered, vetoes); first_save()
     T.tag_votes(ordered, rows.values())
