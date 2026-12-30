@@ -36,7 +36,7 @@ def neat(s):
     return re.sub(r"\s*\[new text\]\s*[.;]?\s*", " ", s).strip()
 
 ABBR = re.compile(r"(?:\b(?:[A-Z]|No|Sec|Dr|Mr|Mrs|Ms|Jr|Sr|St|Inc|Co|Corp|Ltd|Gen|Pub|Stat|Res|Con|Art|Fed|Reg|U\.S|D\.C|H\.R|e\.g|i\.e))\.$")
-def clip(s, n=300):
+def clip(s, n=420):
     """The first sentence, or as much of it as fits."""
     for m in re.finditer(r"\.\u201d?(?=\s+[A-Z\u201c])", s):
         if not ABBR.search(s[:m.start() + 1]): s = s[:m.end()]; break
@@ -49,20 +49,26 @@ def opening(sec):
     own = neat(words(sec.find("text")))
     parts = [c for c in sec if c.tag in UNITS]
     if not own and parts: return opening(parts[0])
+    new = next((c for c in sec if c.tag == "quoted-block"), None)
+    if new is not None and not parts:  # new wording for an older law: show how it begins
+        first = next((w for w in (neat(words(t)) for t in new.iter("text")) if len(w) > 25), "")
+        if first: return re.sub(r"\s*(the following( new [a-z]+)*|as follows)?\s*[\u2014:-]*$", lambda m: " as follows" if m[1] and m[1].startswith("as") else " new wording" if m[1] else "", own) + f". The new wording begins: \u201c{clip(first, 240)}\u201d"
     if parts and re.search(r"[\u2014:-]$", own):  # the sentence carries on in a list, so bring its first points along
         pts = [neat(f"{words(p.find('header'))}".strip() and f"{words(p.find('header'))}: {opening(p)}" or opening(p)) for p in parts[:3]]; pts = [re.sub(r"(;| and| or|\.|;\s*(and|or))+$", "", p).strip() for p in pts if p]
-        pts = [re.sub(r"(the following( new [a-z]+)?)?:$", lambda m: "new text" if m[1] else "", p) for p in pts]
+        pts = [re.sub(r"\s*(the following( new [a-z]+)?|as follows)?:$", lambda m: " new wording" if m[1] else "", p) for p in pts]
         own = re.sub(r"[\u2014:-]+$", ":", own) + " " + "; ".join(pts) + ("; and more" if len(parts) > 3 else "") + "."
     return own
 
 DULL = re.compile(r"^(in general|general|short title|definitions?|purposes?)$", re.I)
+def end(s): return re.sub(r"\s*[:;,\u2014]$", "", s) + ("" if re.search(r"(\.|\.\.\.|[.?!]\u201d)$", s) else ".") if s else ""
+def big(s): return s[:1].upper() + s[1:]
 def section(sec):
     h = neat(words(sec.find("header"))).rstrip("."); low = h.lower()
     if re.match(r"(short titles?|table of contents|references?$)", low): return None
     if re.match(r"definitions?\b", low): return [h, "Says what key terms mean in this bill.", []]
     if re.match(r"(congressional )?findings?\b", low): return [h, "Gives the reasons for the bill, as its authors see them.", []]
     subs = [neat(words(s.find("header"))).rstrip(".") for s in sec if s.tag == "subsection"]
-    return [h, clip(opening(sec)), [s for s in subs if s and not DULL.match(s)][:12]]
+    return [h, end(clip(opening(sec))), [s for s in subs if s and not DULL.match(s)][:12]]
 
 def purpose(root):
     t = neat(words(root.find(".//official-title"))); t = re.sub(r",? and for other purposes\.?$", "", t).rstrip(".")
@@ -70,16 +76,17 @@ def purpose(root):
     if re.match(r"To [a-z]", t): return f"Its stated purpose is t{t[1:]}."
     m = re.match(r"A bill to (.+)", t, re.I) or re.match(r"An act to (.+)", t, re.I)
     if m: return f"Its stated purpose is to {m[1]}."
-    if re.match(r"(Making|Providing|Expressing|Recognizing|Supporting|Honoring|Congratulating|Condemning|Designating|Commemorating|Celebrating|Calling|Directing|Declaring|Electing|Proposing|Disapproving|Amending|Commending|Urging|Affirming|Requesting|Authorizing|Establishing|Encouraging|Remembering|Acknowledging|Raising|Relating)\b", t): return f"Its stated purpose is {t[0].lower()}{t[1:]}."
+    if re.match(r"(Making|Providing|Expressing|Recognizing|Supporting|Honoring|Congratulating|Condemning|Designating|Commemorating|Celebrating|Calling|Directing|Declaring|Electing|Proposing|Disapproving|Amending|Commending|Urging|Affirming|Requesting|Authorizing|Establishing|Encouraging|Remembering|Acknowledging|Raising|Relating|[A-Z][a-z]+ing)\b", t): return f"Its stated purpose is {t[0].lower()}{t[1:]}."
     return t + "."
 
-MAX = 60
+MAX, READER = 60, 2  # raise READER after changing how bills are read, and every outline is made again
 def outline(xml):
     root = E.fromstring(re.sub(r"<!DOCTYPE[^>]*(\[[^\]]*\])?>", "", re.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#)\w+;", " ", xml)))
     if root.tag not in ("bill", "resolution"): return None
     bodies = [b for b in root if b.tag in ("legis-body", "resolution-body")]; bodies = [b for b in bodies if b.get("changed") != "deleted"] or bodies
     if not bodies: return None
-    body, out, more = bodies[-1], [], 0
+    if root.tag == "bill": bodies = bodies[-1:]
+    out, more = [], 0
     def walk(e):
         nonlocal more
         for c in e:
@@ -92,12 +99,12 @@ def outline(xml):
                 h = neat(words(c.find("header"))); n = neat(words(c.find("enum"))).rstrip(".")
                 if h and len(out) < MAX: out.append([f"{c.tag.capitalize()} {n}: {h}".replace(" :", ":")])
                 walk(c)
-    walk(body)
+    for b in bodies: walk(b)
     while out and len(out[-1]) == 1: out.pop()
     # A bill with one bare section, or a resolution: its points are the outline.
     if len(out) == 1 and not out[0][0]:
-        sec = next(c for c in body.iter("section")); parts = [c for c in sec.iter() if c.tag == "paragraph"] if root.tag == "resolution" else [c for c in sec if c.tag in UNITS]
-        if len(parts) > 1: lead = re.sub(r"[\u2014:-]+$", "", clip(neat(words(sec.find("text"))))); out = [["", lead + ":" if lead else "", []]] + [["", re.sub(r"(;| and)+$", "", clip(opening(p))), []] for p in parts[:20]]; more = max(0, len(parts) - 20)
+        sec = next(c for b in bodies for c in b.iter("section")); parts = [c for c in sec.iter() if c.tag == "paragraph"] if root.tag == "resolution" else [c for c in sec if c.tag in UNITS]
+        if len(parts) > 1: lead = re.sub(r"[\u2014:-]+$", "", clip(neat(words(sec.find("text"))))); out = [["", lead + ":" if lead else "", []]] + [["", end(big(re.sub(r"(;| and)+$", "", clip(opening(p))))), []] for p in parts[:20]]; more = max(0, len(parts) - 20)
     return {"s": purpose(root), "x": out, **({"m": more} if more else {})} if out or purpose(root) else None
 
 def path(root, t, n): return os.path.join(root, "sum", f"{t}-{n // 100}.json")
@@ -115,10 +122,11 @@ def update(root, rows, cong, fetch, together, limit, today, say=print):
         old = shelf(r["t"], r["n"]).get(str(r["n"]))
         if not old: return True
         if "f" in old: return False
-        if "x" in old: return old.get("g") != r["s"]
+        if "x" in old: return old.get("g") != r["s"] or old.get("p") != READER
         # No text was found last time. Text of a new bill can take days, so look again for two months, at most every other day.
         return old.get("g") != r["s"] or (r.get("i", "") >= str(today.fromordinal(today.toordinal() - 60)) and old.get("no", "") < str(today.fromordinal(today.toordinal() - 1)))
     todo = sorted((r for r in rows if due(r)), key=lambda r: (r["s"] == 0, -int((r.get("i") or r["d"] or "0").replace("-", "") or 0), r["n"])); left = len(todo); todo = todo[:limit]
+    bad = []
     def one(r):
         for v in versions(r["t"], r["s"]):
             k = f"BILLS-{cong}{r['t'].lower()}{r['n']}{v}"
@@ -126,10 +134,13 @@ def update(root, rows, cong, fetch, together, limit, today, say=print):
                 x = fetch(f"https://www.govinfo.gov/content/pkg/{k}/xml/{k}.xml")
                 if not x or "<legis-body" not in x and "<resolution-body" not in x: continue
                 o = outline(x)
-                if o: return {"o": VERSION.get(v, ""), "g": r["s"], **o}
-            except Exception as e: say(f"Skipped the text of {k} ({type(e).__name__})"); return None
+                if o: return {"o": VERSION.get(v, ""), "g": r["s"], "p": READER, **o}
+            except Exception as e:
+                bad.append(k)
+                if len(bad) < 9: say(f"Skipped the text of {k} ({type(e).__name__})")
+                return None
         return {"no": str(today), "g": r["s"]}
-    got = none = 0
+    got = none = 0; say(f"{left} bills to read")
     for r, o in zip(todo, together(one, todo)):
         if not o: continue
         shelf(r["t"], r["n"])[str(r["n"])] = o; got += "x" in o; none += "no" in o
