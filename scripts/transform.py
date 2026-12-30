@@ -101,7 +101,7 @@ def bill_row(b, cm, old=None):
     if b.get("laws"): r["s"] = 4; r["l"] = b["laws"][0]["number"]
     m = re.search(r"Became Public Law No: ([\d-]+)", txt)
     if m: r["l"] = m[1]
-    for k in ("sp", "co", "pa", "sm", "r", "z"):
+    for k in ("sp", "co", "pa", "r", "z"):
         if old and k in old: r[k] = old[k]
     if old and r["s"] < old["s"] < 5: r["s"] = old["s"]  # bills do not move backwards; a procedural line can look as if they did
     r["x"] = issues_for(r["h"], c, r.get("pa"), f"{b.get('congress')}-{r['t']}-{r['n']}")

@@ -8,7 +8,7 @@ because the President can still sign its last bills in January.
 import http.client, json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-import alerts as N, approps as A, transform as T, week as W
+import alerts as N, approps as A, summaries as S, transform as T, week as W
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "data")
 KEY = os.environ.get("CONGRESS_API_KEY", "")
@@ -86,10 +86,11 @@ def one_congress(cong, sess, base, boards, today):
     for k, d in zip(todo, together(lambda k: soft(f"{k[0]} {k[1]}", lambda: api(f"bill/{cong}/{k[0].lower()}/{k[1]}").get("bill", {}), {}), todo)):
         if d: T.add_detail(rows[k], d)
     note("details done")
-    note("summaries")
-    for s in pages(f"summaries/{cong}", "summaries", **({} if full else q)):
-        r = rows.get((s["bill"]["type"], int(s["bill"]["number"])))
-        if r: r["sm"] = re.sub(r"<[^>]+>", "", s["text"])[:1200]
+    # The first time, every summary of this Congress. After that, only those written or changed since the last run.
+    note("summaries"); have = meta.get("sums") and os.path.isdir(os.path.join(OUT, base + "sum")); since = {"sort": "updateDate asc", "fromDateTime": q["fromDateTime"] if have and not full else f"{first}-01-03T00:00:00Z", "toDateTime": f"{date.today() + timedelta(days=1)}T00:00:00Z"}
+    try: got = list(pages(f"summaries/{cong}", "summaries", **since)); print(f"{cong}: {len(got)} summaries read, {S.update(os.path.join(OUT, base), got)} bills changed"); have = True
+    except Exception as e: have = False; print(f"Summaries skipped this time ({type(e).__name__})")
+    for r in rows.values(): r.pop("sm", None)
     first_save = lambda: save(base + "bills", sorted(rows.values(), key=lambda r: (r["d"], r["n"]), reverse=True))
 
     note("votes"); title = {f"{t}-{n}": r["h"] for (t, n), r in rows.items()}; vid = lambda ch, s, n: f"{ch}{s}-{n}"
@@ -127,7 +128,7 @@ def one_congress(cong, sess, base, boards, today):
     text = lambda r: fetch(f"https://www.govinfo.gov/content/pkg/BILLS-{cong}{r['t'].lower()}{r['n']}enr/html/BILLS-{cong}{r['t'].lower()}{r['n']}enr.htm")
     note("spending bills")
     boards = A.build(boards, cong, rows.values(), ordered, lambda r, part: list(pages(f"{path(r)}/{part}", part)), text, load("approps-votes", {}))
-    save_obj(base + "meta", {"built": today.isoformat(), "congress": cong, "session": sess, "total": total, "loaded": len(rows), "fy": today.year if today.month > 11 else today.year - 1})
+    save_obj(base + "meta", {"built": today.isoformat(), "congress": cong, "session": sess, "total": total, "loaded": len(rows), "fy": today.year if today.month > 11 else today.year - 1, "sums": bool(have)})
     print(f"{cong}: {len(rows)} of {total} bills, {len(votes)} votes, {len(pos)} with positions")
     return boards
 
@@ -149,6 +150,7 @@ def main(today=None):
     if had and had != cong:
         os.makedirs(os.path.join(OUT, "archive", str(had)), exist_ok=True)
         for f in OWN: shutil.move(os.path.join(OUT, f + ".json"), os.path.join(OUT, "archive", str(had), f + ".json"))
+        if os.path.isdir(os.path.join(OUT, "sum")): shutil.move(os.path.join(OUT, "sum"), os.path.join(OUT, "archive", str(had), "sum"))
         past = sorted({had, *past}, reverse=True); save_obj("archives", past)
 
     import yaml
