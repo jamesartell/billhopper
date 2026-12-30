@@ -65,6 +65,7 @@ def stage(btype, text):
     if re.search(r"Presented to President|Cleared for White House", t): return 3
     if re.search(r"failed|not invoked|rejected|defeated|not agreed to|Indefinitely postponed", t, re.I) or "reconsider the vote" in t and "not invoked" in t: return 6
     if simple and re.search(r"agreed to|reconsider laid on the table|passed House", t, re.I): return 5
+    if btype in ("HRES", "SRES") and re.search(r"Message on (Senate|House) action|is amended", t): return 5
     if re.search(r"Message on Senate action|Passed Senate" if house else r"Message on House action|reconsider laid on the table|Passed House", t): return 3  # the second chamber has acted
     if re.search(r"Message on (Senate|House) action|Received in the (Senate|House)|Held at the desk|reconsider laid on the table|Passed (Senate|House)", t): return 2
     if house and "Senate Legislative Calendar" in t or not house and re.search(r"Union Calendar|House Calendar|House Committee on|House Permanent", t): return 2
@@ -147,12 +148,20 @@ def outcomes(rows, votes, vetoes=None):
             got = [z[c]["ok"] for c in "HS" if c in z]
             z["st"] = "over" if law or got == [1, 1] else "sustained" if 0 in got else "pocket" if (told or {}).get("pocket") or re.search("pocket veto", a, re.I) or (old or {}).get("st") == "pocket" else {"H": "house", "S": "senate"}[next(c for c in "HS" if c in z)] if got else "vetoed"
             b["z"], b["r"], b["s"] = z, 3, 4 if z["st"] == "over" else 7; continue
+        if b["t"] in ("HRES", "SRES", "HCONRES", "SCONRES") and not law and plain:  # the last line is often about a side motion, so the votes decide
+            v, (kind, won) = plain[-1]; one = b["t"] in ("HRES", "SRES")
+            if won and one and kind in ("pass", "fast", "concur"): b["s"] = 5; b.pop("r", None); continue
+            if not won and base == 5 and (b["d"] == v["d"] or "reconsider" in a): base = 6
+        elif b["t"] in ("HRES", "SRES") and base == 5 and by.get(k) and "reconsider" in a:  # its only votes were to send it to committee or drop it
+            v = max(by[k], key=lambda v: (v["d"], v["n"])); base = 0
+            if re.search("table", v["q"], re.I) and not re.search("fail|reject", v["r"], re.I): b["f"] = {"ch": v["ch"], "m": "post", **ref(v, 0)}; b["r"], b["s"] = 1, 6; continue
+            b["s"] = 0
         if law or base == 5: b["s"] = 4 if law else 5; b.pop("r", None); continue
         last = plain[-1] if plain else None
         if last and not last[1][1] and not (b["d"] > last[0]["d"] and base in (2, 3)):
             v, (kind, _) = last; b["f"] = {"ch": v["ch"], "m": kind, **ref(v, 0)}; b["r"], b["s"] = reach, 6
         elif base == 6 and not re.search(r"instruct|recommit|previous question|motion to table", a, re.I) and not (last and last[1][1] and last[0]["d"] >= b["d"]):  # the action line reports a failure that has no recorded vote
-            kind = "cmte" if re.search("motion to report", a, re.I) else "rule" if re.match("Rule ", a) else "post" if re.search("postponed", a, re.I) else "pass"
+            kind = "cmte" if re.search("motion to report", a, re.I) else "rule" if re.match("Rule ", a) else "post" if re.search("postponed", a, re.I) else "proceed" if re.search("motion to proceed", a, re.I) else "discharge" if re.search("motion to discharge", a, re.I) else "cloture" if re.search("cloture", a, re.I) else "pass"
             b["f"] = {"ch": "S" if re.search(r"\bSenate\b", a) else "H" if re.search(r"\bHouse\b|Roll no", a) else home, "m": kind, "d": b["d"], "ok": 0}; b["r"], b["s"] = reach, 6
         else:
             if b["s"] in (6, 7): b["s"] = base if base < 6 else 0
