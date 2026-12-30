@@ -6,6 +6,7 @@ When a new Congress begins, the old one moves to site/data/archive/<number>/ and
 because the President can still sign its last bills in January.
 """
 import http.client, json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 import alerts as N, approps as A, transform as T, week as W
 
@@ -29,6 +30,11 @@ def fetch(url, tries=7):
             if n == tries - 1: raise
             wait = 5 * 2 ** n
         time.sleep(min(wait, 300))
+
+def together(f, items):
+    """Runs lookups six at a time and gives the answers in order. Congress.gov allows 5,000 an hour, which this stays under."""
+    with ThreadPoolExecutor(6) as pool: yield from pool.map(f, items)
+def note(t): print(f"{datetime.now():%H:%M:%S} {t}", flush=True)
 
 missed = []
 def soft(what, f, other):
@@ -75,7 +81,10 @@ def one_congress(cong, sess, base, boards, today):
         k = (b["type"], int(b["number"])); rows[k] = T.bill_row(b, cm, rows.get(k)); changed.append(k)
     total = api(f"bill/{cong}", limit=1).get("pagination", {}).get("count", len(rows))
     todo = sorted((k for k in rows if "co" not in rows[k]), key=lambda k: -rows[k]["s"]) if full else list(dict.fromkeys(changed + [k for k, r in rows.items() if "co" not in r]))
-    for t, n in todo[:DETAILS]: (lambda d: d and T.add_detail(rows[(t, n)], d))(soft(f"{t} {n}", lambda: api(f"bill/{cong}/{t.lower()}/{n}").get("bill", {}), {}))
+    note(f"{cong}: {len(rows)} bills listed, looking up {min(len(todo), DETAILS)} of {len(todo)} that need details"); todo = todo[:DETAILS]
+    for k, d in zip(todo, together(lambda k: soft(f"{k[0]} {k[1]}", lambda: api(f"bill/{cong}/{k[0].lower()}/{k[1]}").get("bill", {}), {}), todo)):
+        if d: T.add_detail(rows[k], d)
+    note("details done")
     for s in pages(f"summaries/{cong}", "summaries", **({} if full else q)):
         r = rows.get((s["bill"]["type"], int(s["bill"]["number"])))
         if r: r["sm"] = re.sub(r"<[^>]+>", "", s["text"])[:1200]

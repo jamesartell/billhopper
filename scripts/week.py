@@ -5,6 +5,7 @@ schedule and yearly calendar, the Senate Daily Press Gallery, the Senate hearing
 Each source is read on its own. If one is down or has changed, the page keeps what it last had from it.
 """
 import html, json, re, xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 import transform as T
@@ -198,8 +199,9 @@ def build(old, today, cong, get, api):
             if len(got) < 250: break
         since = (first - timedelta(28)).isoformat(); rows = sorted((r for r in rows if r.get("updateDate", "") >= since), key=lambda r: r["updateDate"], reverse=True)[:350]
         for k in [k for k, m in meets.items() if m["ch"] == "H" and m["d"] >= today.isoformat()]: del meets[k]
-        for r in rows:
-            for m in house_meeting(api(f"committee-meeting/{cong}/house/{r['eventId']}")):
+        with ThreadPoolExecutor(6) as pool: found = list(pool.map(lambda r: api(f"committee-meeting/{cong}/house/{r['eventId']}"), rows))
+        for x in found:
+            for m in house_meeting(x):
                 if inside(date.fromisoformat(m["d"])): meets[m["id"]] = m
     for name, f in (("House bill list", floor), ("House floor log", clerk), ("Senate schedule", senate), ("Senate press gallery", press), ("Senate calendar", breaks), ("Senate hearings", hearings), ("House committees", committees)): tried(name, f)
 
