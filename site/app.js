@@ -113,7 +113,7 @@ const isNew = v => SEEN && v.d >= SEEN;
 /* What was voted on. The House Clerk describes each vote as it stood that day; a bill's own title can change later. Senate entries describe the motion, so the bill's title says more. */
 const voteTitle = v => (v.ch === 'H' && v.h) || B[v.b]?.h || v.h.split('; ')[0] || v.q;
 const label = f => followed().filter(x => x.last === f.last).length > 1 ? f.n : f.last;
-const mineOn = (...vs) => { const l = vs.flatMap(v => followed().map(f => [f, pos(f, v)])).filter(x => x[1] !== '-'); return l.length ? `<p class="mine"><b>Members you follow:</b> ${l.map(([f, c]) => `<span>${esc(label(f))} <b>${CODE[c].toLowerCase()}</b></span>`).join(' ')}</p>` : ''; };
+const mineOn = (...vs) => { const l = vs.flatMap(v => followed().map(f => [f, pos(f, v)])).filter(x => x[1] !== '-'); return l.length ? `<p class="mine"><b>Members you follow:</b> ${l.map(([f, c]) => `<span>${esc(label(f))} <b class="v${c}">${CODE[c]}</b></span>`).join(' ')}</p>` : ''; };
 const role = m => m.ch === 'S' ? `Senator, ${STATES[m.st]}` : `${['DC','PR','GU','VI','AS','MP'].includes(m.st) ? 'Delegate' : 'Representative'}, ${STATES[m.st]}${m.dist ? ' district ' + m.dist : ''}`;
 const people = l => `<ul class="pl">${l.map(m => `<li class="who"><div>${mlink(m)}<br><span class="soft sm">${role(m)}</span></div>${followBtn(m)}</li>`).join('')}</ul>`;
 const finder = () => `<form data-who class="f"><input type="search" id="who-q" value="${esc(WHO.q)}" placeholder="ZIP code, state or name" aria-label="Find your members by ZIP code, state or name" autocomplete="postal-code"><button class="go">Find</button></form>`;
