@@ -1,0 +1,50 @@
+'use strict';
+/* This week in Congress. data/week.json is rebuilt through the day by scripts/week.py. */
+{
+const H = window.BH, {V, esc, url, num, TYPE} = H; let WK = null, failed = false;
+const at = s => new Date(s + 'T12:00'), iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, plus = (s, n) => { const d = at(s); d.setDate(d.getDate() + n); return iso(d); };
+const now = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date());
+const long = (s, o) => at(s).toLocaleDateString('en-US', {month:'long', day:'numeric', ...o});
+const clock = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return h === 12 && !m ? 'noon' : `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'a.m.' : 'p.m.'}`; };
+const label = b => { const [t, n] = b.split('-'); return TYPE[t] ? `${TYPE[t][0]} ${n}` : b; };
+/* A bill opens here when this site has it, and on Congress.gov when it does not. */
+const href = (b, c) => { const [t, n] = b.split('-'); return c === H.D.meta.congress && H.B[b] ? `#bill-${b.toLowerCase()}` : TYPE[t] ? H.govAt(c, t, n) : ''; };
+const RX = /\b(?:H\. ?R|H\. ?J\. ?Res|H\. ?Con\. ?Res|H\. ?Res|S\. ?J\. ?Res|S\. ?Con\. ?Res|S\. ?Res|S|HR)\.? ?\d{1,5}\b/gi, idOf = m => { const x = m.toUpperCase().replace(/[^A-Z0-9]/g, '').match(/^([A-Z]+)(\d+)$/); return x ? `${x[1]}-${+x[2]}` : ''; };
+const linked = (t, c) => esc(t).replace(RX, m => { const u = href(idOf(m), c); return u ? `<a href="${u}">${m}</a>` : m; });
+const pill = r => r ? `<b class="res ${r.ok ? 'ok' : 'bad'}">${r.ok ? 'Passed' : 'Failed'}${/\d/.test(r.how) ? ' ' + r.how : r.how === 'voice vote' ? ' by voice vote' : ''}</b>` : '';
+const trk = (b, c) => H.tracks(`${c}-${b}`) ? ' <b class="new">Tracking</b>' : '';
+const votesFor = (a, b, ch) => H.D.votes.filter(v => v.ch === ch && v.d >= a && v.d <= b);
+
+function cell(d, ch, x, list) { const t = now(), who = `<span class="who">${ch === 'H' ? 'House' : 'Senate'}</span>`, past = d < t, vs = votesFor(d, d, ch), tail = vs.length ? `<ul>${vs.slice(0, 5).map(v => `<li><a href="${H.vhref(v)}">${esc(H.clip(H.voteTitle(v)))}</a> <span class="soft sm">${esc(v.r)}${v.y == null ? '' : ` ${v.y}-${v.o}`}</span></li>`).join('')}</ul>${vs.length > 5 ? `<p class="soft sm">and ${num(vs.length - 5)} more recorded votes. <a href="#votes">All votes</a></p>` : ''}` : '';
+  if (!x) return `<div>${who}<p class="soft">${vs.length ? `${num(vs.length)} recorded ${vs.length === 1 ? 'vote' : 'votes'}` : past ? 'No session listed' : Object.entries(WK.days).some(([k, v]) => k > d && v[ch] && !v[ch].off) ? 'No session planned' : 'Nothing scheduled yet'}</p>${tail}</div>`;
+  const c = x.new || WK.c, notes = (x.n || []).length && !(past && vs.length) ? `<ul>${x.n.map(n => `<li>${linked(n, c)}</li>`).join('')}</ul>` : '', done = list ? Object.values(list.res || {}).filter(r => r.d === d).length : 0; let top;
+  if (x.off) top = `<p class="soft">${esc(x.off)}, no session planned</p>`;
+  else if (x.new) top = `<p><b>${H.num(x.new)}th Congress opens at ${clock(x.t)}</b></p>`.replace(/(\d+)th/, (_, n) => ord(+n));
+  else if (x.pf) top = `<p>${past || x.met ? 'Met' : 'Meets'}${x.t ? ` at ${clock(x.t)}` : ''} for a pro forma session</p><p class="soft sm">${x.met ? 'No votes held' : 'No votes expected'}</p>`;
+  else if (x.met) top = `<p>Met${x.t ? ` at ${clock(x.t)}` : ''}</p>${x.short ? '<p class="soft sm">Brief session, no bills taken up</p>' : done ? `<p class="soft sm">Finished ${num(done)} ${done === 1 ? 'bill' : 'bills'}${vs.length ? `, ${num(vs.length)} by recorded vote` : ''}</p>` : ''}`;
+  else top = `<p>${past ? 'Met' : 'Meets'}${x.t ? ` at ${clock(x.t)}` : ''}</p>${ch === 'H' && !past && !list?.g?.length ? '<p class="soft sm">No bills posted for this week</p>' : ''}`;
+  return `<div>${who}${top}${notes}${tail}</div>`; }
+const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th','st','nd','rd'][n % 10] || 'th');
+
+const KIND = t => /suspension/i.test(t) ? ['Fast track', 'Limited debate and no amendments from the floor. These need two-thirds to pass.'] : /pursuant to a rule/i.test(t) ? ['Regular votes', 'Debated under terms the House sets first. These need a simple majority.'] : ['Other items', 'The House may also take these up.'];
+const row = (b, c, n, h, extra, pdf) => { const u = b && href(b, c), t = h || H.B[b]?.h || ''; return `<li>${u ? `<a href="${u}">${esc(n || label(b))}</a>` : `<b>${esc(n)}</b>`}<span>${esc(H.clip(t))}${b ? trk(b, c) : ''}${pdf ? ` <a class="sm" href="${pdf}">Text</a>` : ''}</span><span>${extra}</span></li>`; };
+function houseBills(L) { if (!L) return ''; const seen = new Set(L.g.flatMap(g => g.i.map(i => i.b))), more = Object.entries(L.res || {}).filter(([b]) => !seen.has(b));
+  return L.g.map(g => { const [t, why] = KIND(g.t); return `<h3 style="margin-top:20px">${t} <span class="soft">${num(g.i.length)}</span></h3><p class="soft sm" style="margin:4px 0 10px">${why}</p><ul class="wkb">${g.i.map(i => row(i.b, L.c, i.n, i.h, pill(L.res?.[i.b]), url(i.u))).join('')}</ul>`; }).join('') + (more.length ? `<h3 style="margin:20px 0 10px">Also acted on</h3><ul class="wkb">${more.map(([b, r]) => row(b, L.c, '', '', pill(r))).join('')}</ul>` : ''); }
+function senateBills(a, z) { const o = new Map(); Object.entries(WK.days).filter(([d]) => d >= a && d <= z).forEach(([, x]) => (x.S?.b || []).forEach(b => o.has(b) || o.set(b, null))); votesFor(a, z, 'S').filter(v => v.b).forEach(v => { if (!o.get(b(v))) o.set(b(v), v); });
+  function b(v) { return v.b; } return [...o].map(([k, v]) => row(k, WK.c, '', '', v ? `<a href="${H.vhref(v)}" class="sm">${esc(v.r)}${v.y == null ? '' : ` ${v.y}-${v.o}`}</a>` : '')).join(''); }
+function meetings(a, z) { const l = WK.meet.filter(m => m.d >= a && m.d <= z); if (!l.length) return '<p class="soft">No committee meetings are on our list for this week.</p>'; const by = {}; l.forEach(m => (by[m.d] ??= []).push(m));
+  return Object.entries(by).map(([d, ms]) => `<h3 style="margin:20px 0 10px">${long(d, {weekday:'long'})}</h3><ul class="wkb">${ms.map(m => `<li><span>${clock(m.tm)}<br><span class="soft sm">${m.ch === 'H' ? 'House' : 'Senate'}${m.k && m.k !== 'Meeting' ? ', ' + esc(m.k.toLowerCase()) : ''}</span></span><span>${H.C[m.c] ? `<a href="#committee-${m.c}">${esc(m.cn || H.C[m.c].name)}</a>` : `<b>${esc(m.cn)}</b>`}<br>${linked(m.h, WK.c)}${m.b?.filter(b => !new RegExp(b.replace(/^[A-Z]+-/, '') + '\\b').test(m.h)).map(b => ` <a href="${href(b, WK.c)}">${label(b)}</a>`).join('') || ''}${m.at ? `<br><span class="soft sm">${esc(m.at)}</span>` : ''}</span><span>${m.st ? `<b class="res bad">${esc(m.st)}</b>` : ''}</span></li>`).join('')}</ul>`).join(''); }
+
+V.week = arg => {
+  if (!WK) return `<div class="lead"><h1>This week in Congress</h1><p class="soft">${failed ? 'The schedule did not load. Reload the page to try again.' : 'Loading the schedule.'}</p></div>`;
+  const t = now(), w0 = plus(t, -((at(t).getDay() + 6) % 7)), off = arg === 'last' ? -7 : arg === 'next' ? 7 : 0, a = plus(w0, off), z = plus(a, 6), L = WK.floor[a], ds = [0,1,2,3,4,5,6].map(i => plus(a, i)).filter((d, i) => i < 5 || WK.days[d]), sb = senateBills(a, z), hb = houseBills(L), old = (Date.now() - new Date(WK.built + ':00-05:00')) / 36e5 > 48;
+  const [bd, bt] = WK.built.split('T');
+  return `<div class="lead"><h1>${off < 0 ? 'Last week' : off ? 'Next week' : 'This week'} in Congress</h1><p class="soft">${long(a, {weekday:'long'})} to ${long(z, {weekday:'long', year:'numeric'})}</p><div class="wkn">${[['last','Last week'],['','This week'],['next','Next week']].map(([k, l]) => `<a href="#week${k ? '-' + k : ''}"${(arg || '') === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}</div></div>
+  ${old ? `<p class="mine">This schedule was last updated ${long(bd)}, so it may be out of date.</p>` : ''}
+  <section><h2 style="margin-bottom:12px">Day by day</h2><div class="days"><div class="dayr hd"><span>Day</span><span>House</span><span>Senate</span></div>${ds.map(d => `<div class="dayr${d === t ? ' now' : ''}"><div><time datetime="${d}">${at(d).toLocaleDateString('en-US', {weekday:'long'})}</time><span class="soft sm">${long(d)}</span>${d === t ? ' <b class="new">Today</b>' : ''}</div>${cell(d, 'H', WK.days[d]?.H, L)}${cell(d, 'S', WK.days[d]?.S)}</div>`).join('')}</div><p class="soft sm" style="margin-top:10px">Times are Eastern. A pro forma session is a brief meeting, often a few minutes, held to satisfy the rules.</p></section>
+  <section class="sec"><h2>${off < 0 ? 'House bills' : 'Bills the House may take up'}</h2>${hb || `<p class="soft" style="margin-top:8px">House leaders have not posted a bill list for this week. ${off > 0 ? 'It usually appears late in the week before.' : 'That is normal when no votes are planned.'}</p>`}</section>
+  <section class="sec"><h2 style="margin-bottom:10px">${off < 0 ? 'Senate bills' : 'Bills up in the Senate'}</h2>${sb ? `<ul class="wkb">${sb}</ul>` : `<p class="soft">${off < 0 ? 'No Senate bills came up for a recorded vote last week.' : 'The Senate has not named any bills for this week. It sets its schedule a day or so ahead.'}</p>`}</section>
+  <section class="sec"><h2 style="margin-bottom:6px">Committee meetings</h2>${meetings(a, z)}</section>
+  <p class="soft sm" style="margin:36px 0 40px">Updated ${long(bd)} at ${clock(bt)} Eastern. Plans change, so check the source before relying on a time: <a href="https://docs.house.gov/floor/">House bill list</a>, <a href="https://clerk.house.gov/FloorSummary">House floor log</a>, <a href="https://www.senate.gov/legislative/schedule/floor_schedule.htm">Senate schedule</a>, <a href="https://www.dailypress.senate.gov/">Senate press gallery</a>.${WK.bad?.length ? ` Not reached at the last update: ${esc(WK.bad.join(', '))}.` : ''}</p>`; };
+H.pull('week', '').then(w => { WK = w; }).catch(() => { failed = true; }).finally(() => { if (H.D.meta && /^#week/.test(location.hash)) H.render(true); });
+}

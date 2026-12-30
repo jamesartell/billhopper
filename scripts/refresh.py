@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Refreshes site/data from public sources. Needs CONGRESS_API_KEY (free at https://api.congress.gov/sign-up/).
+
+First run pulls every bill of the current Congress. Later runs pull only what changed.
+When a new Congress begins, the old one moves to site/data/archive/<number>/ and keeps updating until April,
+because the President can still sign its last bills in January.
+"""
+import json, os, re, shutil, sys, time, urllib.error, urllib.parse, urllib.request
+from datetime import date, datetime, timedelta
+import alerts as N, approps as A, transform as T, week as W
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "site", "data")
+KEY = os.environ.get("CONGRESS_API_KEY", "")
+DETAILS = int(os.environ.get("DETAILS_PER_RUN", "3000"))  # sponsor lookups; the API allows 5,000 calls an hour
+API, GH = "https://api.congress.gov/v3", "https://raw.githubusercontent.com/unitedstates/congress-legislators/main"
+AGENCIES = sorted({a for s in A.SUBS for a in s[4]})
+OWN = ["meta", "bills", "members", "committees", "votes", "positions", "voters"]
+
+def fetch(url):
+    for n in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "billhopper"}), timeout=60) as r: return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code == 404: return None
+            if e.code not in (429, 500, 502, 503, 504) or n == 3: raise
+        except (urllib.error.URLError, TimeoutError):
+            if n == 3: raise
+        time.sleep((60 if n else 10) * (n + 1))
+
+def api(path, **q):
+    t = fetch(f"{API}/{path}?{urllib.parse.urlencode({'format': 'json', 'limit': 250, 'api_key': KEY, **q})}")
+    return json.loads(t) if t else {}
+
+def pages(path, field, **q):
+    off = 0
+    while True:
+        got = api(path, offset=off, **q).get(field, []); yield from got; off += 250
+        if len(got) < 250: return
+
+def load(path, default):
+    try:
+        with open(os.path.join(OUT, path + ".json"), encoding="utf-8") as f: return json.load(f)
+    except FileNotFoundError: return default
+
+def save(path, rows): T.dump(os.path.join(OUT, path + ".json"), rows)
+def save_obj(path, o):
+    with open(os.path.join(OUT, path + ".json"), "w", encoding="utf-8") as f: json.dump(o, f)
+
+def congress_on(d):
+    """Congress and session in office on a date. A new Congress starts January 3 of odd years; its data is taken from January 4."""
+    y = d.year if d >= date(d.year, 1, 4) else d.year - 1
+    return (y - 1789) // 2 + 1, 1 if y % 2 else 2
+
+def one_congress(cong, sess, base, boards, today):
+    """Bills, votes and the appropriations boards for one Congress, saved under `base`."""
+    first = 1787 + 2 * cong; meta = load(base + "meta", {})
+    mem, com = load(base + "members", []), load(base + "committees", []); cm = T.Committees(com)
+    rows = {(r["t"], r["n"]): r for r in load(base + "bills", [])}
+    full = len(rows) < .95 * meta.get("total", 1e9); q = {"sort": "updateDate desc"}
+    if not full: q = {"fromDateTime": (datetime.fromisoformat(meta["built"]) - timedelta(days=2)).strftime("%Y-%m-%dT00:00:00Z")}
+    changed = []
+    for b in pages(f"bill/{cong}", "bills", **q):
+        k = (b["type"], int(b["number"])); rows[k] = T.bill_row(b, cm, rows.get(k)); changed.append(k)
+    total = api(f"bill/{cong}", limit=1).get("pagination", {}).get("count", len(rows))
+    todo = sorted((k for k in rows if "co" not in rows[k]), key=lambda k: -rows[k]["s"]) if full else list(dict.fromkeys(changed + [k for k, r in rows.items() if "co" not in r]))
+    for t, n in todo[:DETAILS]: T.add_detail(rows[(t, n)], api(f"bill/{cong}/{t.lower()}/{n}").get("bill", {}))
+    for s in pages(f"summaries/{cong}", "summaries", **({} if full else q)):
+        r = rows.get((s["bill"]["type"], int(s["bill"]["number"])))
+        if r: r["sm"] = re.sub(r"<[^>]+>", "", s["text"])[:1200]
+    first_save = lambda: save(base + "bills", sorted(rows.values(), key=lambda r: (r["d"], r["n"]), reverse=True))
+
+    title = {f"{t}-{n}": r["h"] for (t, n), r in rows.items()}; vid = lambda ch, s, n: f"{ch}{s}-{n}"
+    votes = {vid(v["ch"], v["s"], v["n"]): v for v in load(base + "votes", [])}; pos = {p["id"]: p for p in load(base + "positions", [])}; rolls = T.Rolls(load(base + "voters", []))
+    lis = {m["lis"]: m["id"] for m in mem if m["lis"]}; lisroot = "https://www.senate.gov/legislative/LIS"
+    for s in range(1, sess + 1):
+        year = first + s - 1
+        for v in pages(f"house-vote/{cong}/{s}", "houseRollCallVotes"):
+            k = vid("H", s, v["rollCallNumber"])
+            if k in pos: continue
+            x = fetch(f"https://clerk.house.gov/evs/{year}/roll{v['rollCallNumber']:03d}.xml")
+            if x: votes[k], who = T.house_roll(x, s); pos[k] = {"id": k, "p": rolls.pack("H", who)}
+        menu = fetch(f"{lisroot}/roll_call_lists/vote_menu_{cong}_{s}.xml")
+        for v in T.senate_menu(menu, year, s) if menu and "<vote_summary" in menu else []:
+            k = vid("S", s, v["n"]); votes[k] = v
+            if k not in pos:
+                x = fetch(f"{lisroot}/roll_call_votes/vote{cong}{s}/vote_{cong}_{s}_{v['n']:05d}.xml")
+                if x: pos[k] = {"id": k, "p": rolls.pack("S", T.senate_positions(x, lis))}
+    for v in votes.values(): v["h"] = v["h"] or title.get(v["b"], "")
+    ordered = sorted(votes.values(), key=lambda v: (v["d"], v["ch"], v["n"]), reverse=True)
+    fresh = {f"{t}-{n}" for t, n in changed}; ov = {v["b"] for v in ordered if re.search(r"overrid|objections of the president", v["q"], re.I)}; vetoes = {}
+    try: vetoes = T.veto_list(fetch("https://www.senate.gov/legislative/vetoes/TrumpDJ2.htm") or "", cong)
+    except Exception as e: print(f"Senate veto list could not be read ({e})")
+    for (t, n), r in rows.items():  # a veto is only certain from the full action list, so ask for it where one is likely
+        k = f"{t}-{n}"
+        if k not in vetoes and not (r.get("z") or {}).get("d") and (k in ov or re.search("veto", r["a"], re.I) or r.get("z") or r["s"] == 3 and k in fresh and not full):
+            z = T.veto_from(pages(f"bill/{cong}/{t.lower()}/{n}/actions", "actions"))
+            if z: vetoes[k] = z
+    T.outcomes(rows.values(), ordered, vetoes); first_save()
+    T.tag_votes(ordered, rows.values())
+    save(base + "votes", ordered); save(base + "positions", list(pos.values())); save(base + "voters", rolls.voters)
+
+    path = lambda r: f"bill/{cong}/{r['t'].lower()}/{r['n']}"
+    text = lambda r: fetch(f"https://www.govinfo.gov/content/pkg/BILLS-{cong}{r['t'].lower()}{r['n']}enr/html/BILLS-{cong}{r['t'].lower()}{r['n']}enr.htm")
+    boards = A.build(boards, cong, rows.values(), ordered, lambda r, part: list(pages(f"{path(r)}/{part}", part)), text, load("approps-votes", {}))
+    save_obj(base + "meta", {"built": today.isoformat(), "congress": cong, "session": sess, "total": total, "loaded": len(rows), "fy": today.year if today.month > 11 else today.year - 1})
+    print(f"{cong}: {len(rows)} of {total} bills, {len(votes)} votes, {len(pos)} with positions")
+    return boards
+
+def this_week(today=None):
+    """The schedule page. Light enough to run several times a day."""
+    now = today or datetime.now(W.ET_ZONE).date(); save_obj("week", W.build(load("week", {}), now, congress_on(now)[0], fetch, api))
+
+def held():
+    """What the site knows now, by Congress, so the alert sender can tell what a refresh changed."""
+    out = {}
+    for base in ["", *(f"archive/{c}/" for c in load("archives", [])[:1])]:
+        m = load(base + "meta", {})
+        if m: out[m["congress"]] = {"meta": m, **{k: load(base + k, []) for k in ("bills", "votes", "positions", "voters")}}
+    return out
+
+def main(today=None):
+    if not KEY: sys.exit("Set CONGRESS_API_KEY first. A key is free at https://api.congress.gov/sign-up/")
+    today = today or date.today(); cong, sess = congress_on(today); had = load("meta", {}).get("congress"); past = load("archives", [])
+    if had and had != cong:
+        os.makedirs(os.path.join(OUT, "archive", str(had)), exist_ok=True)
+        for f in OWN: shutil.move(os.path.join(OUT, f + ".json"), os.path.join(OUT, "archive", str(had), f + ".json"))
+        past = sorted({had, *past}, reverse=True); save_obj("archives", past)
+
+    import yaml
+    y = lambda f: yaml.safe_load(fetch(f"{GH}/{f}.yaml"))
+    save("members", T.members(y("legislators-current"), y("legislators-district-offices"), y("legislators-social-media")))
+    save("committees", T.committees(y("committees-current"), y("committee-membership-current")))
+    save("subs", [{"id": s[0], "name": s[1], "short": s[2], "ag": s[4]} for s in A.SUBS])
+
+    boards = load("approps", [])
+    if cong - 1 in past and today < date(today.year, 4, 1) and sess == 1: boards = one_congress(cong - 1, 2, f"archive/{cong - 1}/", boards, today)
+    save("approps", one_congress(cong, sess, "", boards, today))
+
+    save("reports", [{"id": r["id"], "h": r["title"], "d": r["publishDate"][:10], "x": T.issues_for(r["title"])} for r in api("crsreport").get("CRSReports", [])])
+    us, fy = "https://api.usaspending.gov/api/v2/agency", load("meta", {})["fy"]
+    save("spending", T.spending({a: json.loads(fetch(f"{us}/{a}/budgetary_resources/")) for a in AGENCIES}, {a: json.loads(fetch(f"{us}/{a}/federal_account/?fiscal_year={fy}&limit=10") or "{}") for a in AGENCIES}))
+
+if __name__ == "__main__":
+    if "--week" in sys.argv: this_week()
+    else:
+        before = held(); main(); this_week()
+        with open(os.path.join(OUT, "..", "..", ".changes.json"), "w", encoding="utf-8") as f: json.dump(N.changes(before, held(), datetime.now(W.ET_ZONE).date()), f)

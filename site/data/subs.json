@@ -1,0 +1,14 @@
+[
+{"id":"ag","name":"Agriculture, Rural Development, FDA","short":"Agriculture","ag":["012"]},
+{"id":"cjs","name":"Commerce, Justice, Science","short":"Commerce-Justice-Science","ag":["013","015","080"]},
+{"id":"def","name":"Defense","short":"Defense","ag":["097"]},
+{"id":"ew","name":"Energy and Water Development","short":"Energy-Water","ag":["089"]},
+{"id":"fsgg","name":"Financial Services and General Government","short":"Financial Services","ag":["020"]},
+{"id":"dhs","name":"Homeland Security","short":"Homeland Security","ag":["070"]},
+{"id":"int","name":"Interior and Environment","short":"Interior-Environment","ag":["014","068"]},
+{"id":"lhhs","name":"Labor, HHS, Education","short":"Labor-HHS-Education","ag":["075","091","1601"]},
+{"id":"leg","name":"Legislative Branch","short":"Legislative Branch","ag":[]},
+{"id":"mcva","name":"Military Construction and Veterans Affairs","short":"MilCon-VA","ag":["036"]},
+{"id":"nsrp","name":"National Security, State, Related Programs","short":"National Security-State","ag":["019"]},
+{"id":"thud","name":"Transportation, HUD","short":"Transportation-HUD","ag":["069","086"]}
+]

@@ -1,0 +1,70 @@
+name: Refresh data and publish
+on:
+  schedule:
+    - {cron: "7 1,13,20 * * *"}  # everything, then phone alerts: about 8 a.m., 3 p.m. and 8 p.m. Eastern in winter, an hour later in summer
+    - {cron: "7 11,16,18,22 * * *"}  # only the weekly schedule, in between
+  workflow_dispatch:
+  push: {branches: [main], paths: ["site/**"]}
+permissions: {contents: write, pages: write, id-token: write}
+jobs:
+  refresh:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    concurrency: {group: refresh}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - env: {CONGRESS_API_KEY: "${{ secrets.CONGRESS_API_KEY }}"}
+        run: |
+          pip install pyyaml
+          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || '' }}
+          git config user.name "data refresh"
+          git config user.email "actions@users.noreply.github.com"
+          git add site/data
+          git diff --cached --quiet && exit 0
+          git commit -m "Refresh data"
+          for i in 1 2 3; do git pull --rebase origin "$GITHUB_REF_NAME" && git push && exit 0; sleep 5; done
+          exit 1
+      # Runs only when alerts are set up. A problem here never stops the site from updating.
+      - if: github.event.schedule != '7 11,16,18,22 * * *'
+        continue-on-error: true
+        env:
+          SUPABASE_SECRET_KEY: "${{ secrets.SUPABASE_SECRET_KEY }}"
+          VAPID_PRIVATE_KEY: "${{ secrets.VAPID_PRIVATE_KEY }}"
+        run: |
+          if [ -z "$SUPABASE_SECRET_KEY" ] || [ -z "$VAPID_PRIVATE_KEY" ]; then echo "Phone alerts are not set up."; exit 0; fi
+          pip install pywebpush
+          python scripts/alerts.py
+  # Publishes what is in the repository. On a manual or daily run it goes out twice: at once, then again after the refresh.
+  publish-now:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    concurrency: {group: pages}
+    environment: {name: github-pages, url: "${{ steps.pages.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.ref_name }}"}
+      - run: echo "{\"repo\":\"$GITHUB_REPOSITORY\",\"branch\":\"$GITHUB_REF_NAME\"}" > site/data/site.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: site, name: "pages-${{ github.job }}"}
+      - id: pages
+        uses: actions/deploy-pages@v4
+        with: {artifact_name: "pages-${{ github.job }}"}
+  publish-refreshed:
+    needs: refresh
+    runs-on: ubuntu-latest
+    concurrency: {group: pages}
+    environment: {name: github-pages, url: "${{ steps.pages.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.ref_name }}"}
+      - run: echo "{\"repo\":\"$GITHUB_REPOSITORY\",\"branch\":\"$GITHUB_REF_NAME\"}" > site/data/site.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: site, name: "pages-${{ github.job }}"}
+      - id: pages
+        uses: actions/deploy-pages@v4
+        with: {artifact_name: "pages-${{ github.job }}"}
