@@ -61,7 +61,7 @@ def opening(sec):
         pts = [neat(f"{words(p.find('header'))}".strip() and f"{words(p.find('header'))}: {opening(p)}" or opening(p)) for p in parts[:6]]; pts = [re.sub(r"(;| and| or|\.|;\s*(and|or))+$", "", p).strip() for p in pts if p]
         real = [p for p in pts if not DRY.match(p)]; pts = real or pts
         pts = [re.sub(r"\s*(the following( new [a-z]+)?|as follows)?:$", lambda m: " new wording" if m[1] else "", p) for p in pts]
-        own = re.sub(r"[\u2014:-]+$", ":", own) + " " + "; ".join(pts[:3]) + ("; and more" if len(pts) > 3 or len(parts) > 6 else "") + "."
+        own = re.sub(r"[\u2014:-]+$", ":", own) + " " + "; ".join(pts[:3]) + ("; and more" if len(pts) > 3 or len(parts) > 6 else "") + "."; own = own.replace(".\u201d.", ".\u201d")
     return own
 
 DULL = re.compile(r"^(in general|general|short title|definitions?|purposes?)$", re.I)
