@@ -44,7 +44,7 @@ def tidy(html):
         out.append(s[m.start():end]); at = end
     loose = s[at:].strip(); return "".join(out + ([f"<p>{loose}</p>"] if loose else []))
 
-words = lambda h: re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", h))).replace(" .", ".").replace(" ,", ",").strip()
+words = lambda h: re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", re.sub(r"</?[bi]>", "", h)))).replace(" .", ".").replace(" ,", ",").strip()
 DOTS = re.compile(r"(?:\b(?:[A-Z]|U\.S|D\.C|H\.R|S|H|No|Nos|Sec|Secs|Dr|Mr|Mrs|Ms|Jr|Sr|St|Inc|Co|Corp|Ltd|vs|v|Gen|Lt|Col|Sen|Rep|Pub|Stat|Res|Con|Art|Fed|Reg|e\.g|i\.e|etc|Jan|Feb|Aug|Sept|Oct|Nov|Dec))\.$")
 def sentences(t):
     out, at = [], 0
