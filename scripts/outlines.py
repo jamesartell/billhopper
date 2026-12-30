@@ -43,6 +43,8 @@ def clip(s, n=420):
     if len(s) <= n: return s
     return re.sub(r"[\s,;:(\u2014-]+$", "", s[:n].rsplit(" ", 1)[0]) + " ..."
 
+# Renumbering and punctuation, which every amendment has and no reader needs.
+DRY = re.compile(r"(in (sub)?paragraph \\S+, )?by (redesignating|striking (the (period|semicolon|comma)|\u201c[;,.]?\\s*(and|or)?[;,.]?\u201d))", re.I)
 UNITS = ("subsection", "paragraph", "subparagraph", "clause")
 def opening(sec):
     """What a section says first: its own words, or those of its first part with any."""
@@ -52,11 +54,14 @@ def opening(sec):
     new = next((c for c in sec if c.tag == "quoted-block"), None)
     if new is not None and not parts:  # new wording for an older law: show how it begins
         first = next((w for w in (neat(words(t)) for t in new.iter("text")) if len(w) > 25), "")
-        if first: return re.sub(r"\s*(the following( new [a-z]+)*|as follows)?\s*[\u2014:-]*$", lambda m: " as follows" if m[1] and m[1].startswith("as") else " new wording" if m[1] else "", own) + f". The new wording begins: \u201c{clip(first, 240)}\u201d"
+        if first:
+            say = f"\u201c{clip(first, 240)}\u201d"; cut = re.sub(r"\s*[\u2014:-]+$", "", own)
+            return f"{cut}: {say}" if cut.endswith("as follows") else re.sub(r"\s*the following( new [a-z]+)*$", " new wording", cut) + f", which begins: {say}"
     if parts and re.search(r"[\u2014:-]$", own):  # the sentence carries on in a list, so bring its first points along
-        pts = [neat(f"{words(p.find('header'))}".strip() and f"{words(p.find('header'))}: {opening(p)}" or opening(p)) for p in parts[:3]]; pts = [re.sub(r"(;| and| or|\.|;\s*(and|or))+$", "", p).strip() for p in pts if p]
+        pts = [neat(f"{words(p.find('header'))}".strip() and f"{words(p.find('header'))}: {opening(p)}" or opening(p)) for p in parts[:6]]; pts = [re.sub(r"(;| and| or|\.|;\s*(and|or))+$", "", p).strip() for p in pts if p]
+        real = [p for p in pts if not DRY.match(p)]; pts = real or pts
         pts = [re.sub(r"\s*(the following( new [a-z]+)?|as follows)?:$", lambda m: " new wording" if m[1] else "", p) for p in pts]
-        own = re.sub(r"[\u2014:-]+$", ":", own) + " " + "; ".join(pts) + ("; and more" if len(parts) > 3 else "") + "."
+        own = re.sub(r"[\u2014:-]+$", ":", own) + " " + "; ".join(pts[:3]) + ("; and more" if len(pts) > 3 or len(parts) > 6 else "") + "."
     return own
 
 DULL = re.compile(r"^(in general|general|short title|definitions?|purposes?)$", re.I)
@@ -79,7 +84,7 @@ def purpose(root):
     if re.match(r"(Making|Providing|Expressing|Recognizing|Supporting|Honoring|Congratulating|Condemning|Designating|Commemorating|Celebrating|Calling|Directing|Declaring|Electing|Proposing|Disapproving|Amending|Commending|Urging|Affirming|Requesting|Authorizing|Establishing|Encouraging|Remembering|Acknowledging|Raising|Relating|[A-Z][a-z]+ing)\b", t): return f"Its stated purpose is {t[0].lower()}{t[1:]}."
     return t + "."
 
-MAX, READER = 60, 2  # raise READER after changing how bills are read, and every outline is made again
+MAX, READER = 60, 3  # raise READER after changing how bills are read, and every outline is made again
 def outline(xml):
     root = E.fromstring(re.sub(r"<!DOCTYPE[^>]*(\[[^\]]*\])?>", "", re.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#)\w+;", " ", xml)))
     if root.tag not in ("bill", "resolution"): return None
