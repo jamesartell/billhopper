@@ -29,7 +29,7 @@ def fetch(url, tries=7):
         except (OSError, http.client.HTTPException):  # includes timeouts, resets and answers that stop halfway
             if n == tries - 1: raise
             wait = 5 * 2 ** n
-        time.sleep(min(wait, 300))
+        note(f"waiting {min(wait, 300)}s to ask {urllib.parse.urlsplit(url).netloc}{urllib.parse.urlsplit(url).path} again"); time.sleep(min(wait, 300))
 
 def together(f, items):
     """Runs lookups six at a time and gives the answers in order. Congress.gov allows 5,000 an hour, which this stays under."""
@@ -53,6 +53,7 @@ def pages(path, field, **q):
     off = 0
     while True:
         got = api(path, offset=off, **q).get(field, []); yield from got; off += 250
+        if off % 5000 == 0: note(f"{path}: {off} read")
         if len(got) < 250: return
 
 def load(path, default):
@@ -85,12 +86,13 @@ def one_congress(cong, sess, base, boards, today):
     for k, d in zip(todo, together(lambda k: soft(f"{k[0]} {k[1]}", lambda: api(f"bill/{cong}/{k[0].lower()}/{k[1]}").get("bill", {}), {}), todo)):
         if d: T.add_detail(rows[k], d)
     note("details done")
+    note("summaries")
     for s in pages(f"summaries/{cong}", "summaries", **({} if full else q)):
         r = rows.get((s["bill"]["type"], int(s["bill"]["number"])))
         if r: r["sm"] = re.sub(r"<[^>]+>", "", s["text"])[:1200]
     first_save = lambda: save(base + "bills", sorted(rows.values(), key=lambda r: (r["d"], r["n"]), reverse=True))
 
-    title = {f"{t}-{n}": r["h"] for (t, n), r in rows.items()}; vid = lambda ch, s, n: f"{ch}{s}-{n}"
+    note("votes"); title = {f"{t}-{n}": r["h"] for (t, n), r in rows.items()}; vid = lambda ch, s, n: f"{ch}{s}-{n}"
     votes = {vid(v["ch"], v["s"], v["n"]): v for v in load(base + "votes", [])}; pos = {p["id"]: p for p in load(base + "positions", [])}; rolls = T.Rolls(load(base + "voters", []))
     lis = {m["lis"]: m["id"] for m in mem if m["lis"]}; lisroot = "https://www.senate.gov/legislative/LIS"
     for s in range(1, sess + 1):
@@ -106,6 +108,7 @@ def one_congress(cong, sess, base, boards, today):
             if k not in pos:
                 x = soft(f"Senate vote {v['n']}", lambda: fetch(f"{lisroot}/roll_call_votes/vote{cong}{s}/vote_{cong}_{s}_{v['n']:05d}.xml"), None)
                 if x: pos[k] = {"id": k, "p": rolls.pack("S", T.senate_positions(x, lis))}
+    note(f"{len(votes)} votes")
     for v in votes.values(): v["h"] = v["h"] or title.get(v["b"], "")
     ordered = sorted(votes.values(), key=lambda v: (v["d"], v["ch"], v["n"]), reverse=True)
     fresh = {f"{t}-{n}" for t, n in changed}; ov = {v["b"] for v in ordered if re.search(r"overrid|objections of the president", v["q"], re.I)}; vetoes = {}
@@ -122,6 +125,7 @@ def one_congress(cong, sess, base, boards, today):
 
     path = lambda r: f"bill/{cong}/{r['t'].lower()}/{r['n']}"
     text = lambda r: fetch(f"https://www.govinfo.gov/content/pkg/BILLS-{cong}{r['t'].lower()}{r['n']}enr/html/BILLS-{cong}{r['t'].lower()}{r['n']}enr.htm")
+    note("spending bills")
     boards = A.build(boards, cong, rows.values(), ordered, lambda r, part: list(pages(f"{path(r)}/{part}", part)), text, load("approps-votes", {}))
     save_obj(base + "meta", {"built": today.isoformat(), "congress": cong, "session": sess, "total": total, "loaded": len(rows), "fy": today.year if today.month > 11 else today.year - 1})
     print(f"{cong}: {len(rows)} of {total} bills, {len(votes)} votes, {len(pos)} with positions")
@@ -157,12 +161,12 @@ def main(today=None):
     if cong - 1 in past and today < date(today.year, 4, 1) and sess == 1: boards = one_congress(cong - 1, 2, f"archive/{cong - 1}/", boards, today)
     save("approps", one_congress(cong, sess, "", boards, today))
 
-    save("reports", [{"id": r["id"], "h": r["title"], "d": r["publishDate"][:10], "x": T.issues_for(r["title"])} for r in api("crsreport").get("CRSReports", [])])
+    note("reports and agency money"); save("reports", [{"id": r["id"], "h": r["title"], "d": r["publishDate"][:10], "x": T.issues_for(r["title"])} for r in api("crsreport").get("CRSReports", [])])
     us, fy = "https://api.usaspending.gov/api/v2/agency", load("meta", {})["fy"]
     save("spending", T.spending({a: json.loads(fetch(f"{us}/{a}/budgetary_resources/")) for a in AGENCIES}, {a: json.loads(fetch(f"{us}/{a}/federal_account/?fiscal_year={fy}&limit=10") or "{}") for a in AGENCIES}))
 
 if __name__ == "__main__":
     if "--week" in sys.argv: this_week()
     else:
-        before = held(); main(); this_week()
+        before = held(); main(); note("weekly schedule"); this_week(); note("finished")
         with open(os.path.join(OUT, "..", "..", ".changes.json"), "w", encoding="utf-8") as f: json.dump(N.changes(before, held(), datetime.now(W.ET_ZONE).date()), f)
