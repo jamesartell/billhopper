@@ -84,16 +84,22 @@ def send(new, base, key, push):
 
 def main():
     from pywebpush import webpush, WebPushException
-    path = os.path.join(ROOT, ".changes.json")
-    if not os.path.exists(path): return print("Nothing to send.")
-    new = json.load(open(path, encoding="utf-8")); site = json.load(open(os.path.join(ROOT, "site", "data", "accounts.json"), encoding="utf-8")); secret = os.environ["VAPID_PRIVATE_KEY"].strip()
-    if not (new["bills"] or new["votes"]): return print("Nothing changed, so no alerts.")
+    test = "--test" in sys.argv; path = os.path.join(ROOT, ".changes.json")
+    if not test and not os.path.exists(path): return print("Nothing to send.")
+    new = {} if test else json.load(open(path, encoding="utf-8")); site = json.load(open(os.path.join(ROOT, "site", "data", "accounts.json"), encoding="utf-8")); secret = os.environ["VAPID_PRIVATE_KEY"].strip()
+    if not test and not (new["bills"] or new["votes"]): return print("Nothing changed, so no alerts.")
     contact = f"mailto:{os.environ.get('GITHUB_REPOSITORY', 'billhopper/x').split('/')[0]}@users.noreply.github.com"  # push services ask for a contact; this one keeps your email private
     def push(d, m):
         try: webpush({"endpoint": d["endpoint"], "keys": {"p256dh": d["p256dh"], "auth": d["auth"]}}, json.dumps(m), vapid_private_key=secret, vapid_claims={"sub": contact}, ttl=86400, timeout=20); return True
         except WebPushException as e:
             if e.response is not None and e.response.status_code in (404, 410): return False
             raise
+    if test:  # one message to prove the whole chain works; refuses once real people have signed up
+        devices = list(database(site["url"].rstrip("/"), os.environ["SUPABASE_SECRET_KEY"].strip())[1]("push_devices?select=endpoint,p256dh,auth&order=user_id,endpoint"))
+        if not devices: sys.exit("The database answered, but no phone or computer has alerts turned on yet.")
+        if len(devices) > 5: sys.exit("More than five devices have alerts on, so no test was sent.")
+        for d in devices: print("Test alert", "sent" if SERVICES.match(d["endpoint"]) and push(d, {"t": "Billhopper alerts are working", "b": "You will hear when a bill you track moves or a member you follow votes.", "u": "#alerts"}) else "not accepted: turn alerts off and on again on that device")
+        return
     send(new, site["url"].rstrip("/"), os.environ["SUPABASE_SECRET_KEY"].strip(), push)
 
 if __name__ == "__main__": main()

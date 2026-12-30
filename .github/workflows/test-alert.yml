@@ -1,0 +1,19 @@
+name: Send a test alert
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - env:
+          SUPABASE_SECRET_KEY: "${{ secrets.SUPABASE_SECRET_KEY }}"
+          VAPID_PRIVATE_KEY: "${{ secrets.VAPID_PRIVATE_KEY }}"
+        run: |
+          [ -n "$SUPABASE_SECRET_KEY" ] || { echo "The secret SUPABASE_SECRET_KEY is missing."; exit 1; }
+          [ -n "$VAPID_PRIVATE_KEY" ] || { echo "The secret VAPID_PRIVATE_KEY is missing."; exit 1; }
+          pip install -q pywebpush
+          python scripts/check_keys.py
+          python scripts/alerts.py --test
