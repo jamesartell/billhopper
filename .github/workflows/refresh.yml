@@ -57,6 +57,8 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "${{ github.ref_name }}"}
       - run: echo "{\"repo\":\"$GITHUB_REPOSITORY\",\"branch\":\"$GITHUB_REF_NAME\"}" > site/data/site.json
+      # A new address for each changed script and style file, so browsers never mix an old design with a new page.
+      - run: cd site && for f in *.js *.css; do sed -i "s#\"$f\"#\"$f?v=$(md5sum "$f" | cut -c1-10)\"#" index.html; done && grep -c "?v=" index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: {path: site, name: "pages-${{ github.job }}"}
@@ -72,6 +74,8 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "${{ github.ref_name }}"}
       - run: echo "{\"repo\":\"$GITHUB_REPOSITORY\",\"branch\":\"$GITHUB_REF_NAME\"}" > site/data/site.json
+      # A new address for each changed script and style file, so browsers never mix an old design with a new page.
+      - run: cd site && for f in *.js *.css; do sed -i "s#\"$f\"#\"$f?v=$(md5sum "$f" | cut -c1-10)\"#" index.html; done && grep -c "?v=" index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: {path: site, name: "pages-${{ github.job }}"}
