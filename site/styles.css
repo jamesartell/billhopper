@@ -1,12 +1,11 @@
-/* Billhopper. Colors, type and radii are set once here; dark values are the second in each pair. */
-:root{color-scheme:light dark;
+/* Billhopper. Colors, type and radii are set once here. The site is always light, even on devices set to dark. The second color in each pair is for dark, which "color-scheme:light dark" below would turn back on. */
+:root{color-scheme:light;
 --bg:light-dark(#f7f8fb,#0d131d);--card:light-dark(#fff,#151d2a);--fill:light-dark(#e8eef7,#202b3c);--ink:light-dark(#13213a,#edf1f8);--soft:light-dark(#56627a,#a8b4c8);--line:light-dark(#dce2ec,#2a374b);--edge:light-dark(#c3ccda,#45546d);
 --ox:light-dark(#0a3161,#0b2850);--deep:light-dark(#061f3f,#07182f);--on:light-dark(#0a3161,#a5c4f2);--tag:light-dark(#dfe8f5,#213a5f);--tagink:light-dark(#0a3161,#dbe8fb);--link:light-dark(#2a5db0,#9dc0fb);
 --d:light-dark(#1f4fa8,#93b5ff);--dbg:light-dark(#e6edfb,#1c2a4a);--r:light-dark(#b3261e,#ffa198);--rbg:light-dark(#fbe9e7,#47201d);--i:light-dark(#6d5200,#ecd07a);--ibg:light-dark(#f7efd6,#3f3410);
 --yes:light-dark(#17663a,#8fdcae);--yesbg:light-dark(#dff3e6,#163a26);--no:light-dark(#a3261c,#ffa99f);--nobg:light-dark(#fbe5e2,#4a211d);--add:light-dark(#cfeed3,#174d25);--del:light-dark(#fbd5d1,#65221c);
 --red:light-dark(#b31942,#c02a50);--redd:light-dark(#8e1234,#a01c40);
 --rad:12px;--ctl:9px;--sh:0 1px 2px #13213a0d,0 4px 14px #13213a0a}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}html{scroll-padding-top:100px;-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Public Sans",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
 .w{max-width:1192px;margin:auto;padding:0 16px}.soft{color:var(--soft)}.sm{font-size:14px}.scroll{overflow-x:auto}
@@ -93,7 +92,7 @@ details{border-bottom:1px solid var(--line)}details:last-child{border:0}summary{
 .names{columns:6 160px;column-gap:20px;font-size:15px}.names>*{display:block;color:inherit;text-decoration:none;padding:4px 0;break-inside:avoid}.names>[hidden]{display:none}.names a:hover{color:var(--link);text-decoration:underline}
 textarea{width:100%;min-height:200px;resize:vertical;margin-top:6px}ins{background:var(--add);text-decoration:none;border-radius:3px}del{background:var(--del);border-radius:3px}.diff{white-space:pre-wrap;padding:24px;line-height:1.75;max-width:86ch;overflow-wrap:anywhere}
 #toast{position:fixed;z-index:9;bottom:24px;left:50%;translate:-50% 0;background:var(--ink);color:var(--bg);padding:12px 20px;border-radius:99px;font-weight:600;font-size:15px;box-shadow:0 8px 30px #0004;max-width:92vw}#toast:empty{display:none}
-footer{background:var(--ox);color:#dbe5f4;padding:44px 0 48px}footer h2{color:#fff;margin-bottom:14px}footer p{max-width:86ch}footer p+p{margin-top:14px}footer a{color:#fff}.fl{display:flex;flex-wrap:wrap;gap:10px 20px;max-width:none}.fl a{font-weight:600;text-decoration:none}.fl a:hover{text-decoration:underline}
+footer{background:var(--card);color:var(--soft);border-top:1px solid var(--line);padding:44px 0 48px}footer h2{color:var(--ink);margin-bottom:14px}footer p{max-width:86ch}footer p+p{margin-top:14px}.fl{display:flex;flex-wrap:wrap;gap:10px 20px;max-width:none}.fl a{font-weight:600;text-decoration:none}.fl a:hover{text-decoration:underline}
 
 @media(max-width:860px){html{scroll-padding-top:80px}.hero,.main,.two{grid-template-columns:minmax(0,1fr)}.hero{gap:34px;padding-block:34px 36px}.row{grid-template-columns:minmax(0,1fr) auto}.row>div{grid-column:1/-1;grid-row:2}.row .z{grid-row:1;grid-column:2;display:flex;align-items:center;gap:10px}.row .pip{display:none}.board .hs{display:none}.board{table-layout:fixed}.board td+td,.board th+th{width:17.5%;padding-inline:2px}.board th{font-size:12.5px}.board .cell{font-size:12px}.board :is(td,th):first-child{padding-left:12px}.board :is(td,th):last-child{padding-right:8px}}
 @media(max-width:760px){.dayr{grid-template-columns:1fr;gap:12px}.dayr.hd{display:none}.dayr .who{display:block;font-size:13.5px;font-weight:600;color:var(--soft)}.wkb li{grid-template-columns:1fr;padding:13px 16px}}
