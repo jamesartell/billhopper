@@ -1,11 +1,11 @@
 name: Refresh data and publish
 on:
-  schedule:
-    - {cron: "9 1,13,20 * * *"}  # everything, then phone alerts: about 8 a.m., 3 p.m. and 8 p.m. Eastern in winter, an hour later in summer
+  schedule:  # GitHub often starts these hours late, so Supabase's timer (supabase-timer.sql) starts the updates on time, and these fill in if it stops
+    - {cron: "9 1,13,20 * * *"}  # everything, then phone alerts, unless that ran in the last three hours
     - {cron: "7 11,16,18,22 * * *"}  # only the weekly schedule, in between
     - {cron: "39 2,14,21 * * *"}  # backup, 90 minutes after each full update: runs only if that one was skipped
   workflow_dispatch:
-    inputs: {outlines: {description: "Only read bill texts for outlines, this many (leave empty for a normal update)", type: number}}
+    inputs: {outlines: {description: "Only read bill texts for outlines, this many (leave empty for a normal update)", type: number}, week: {description: "Only update This week in Congress", type: boolean}}
   push: {branches: [main], paths: ["site/**"]}
 permissions: {contents: write, pages: write, id-token: write}
 jobs:
@@ -22,7 +22,7 @@ jobs:
       - env: {CONGRESS_API_KEY: "${{ secrets.CONGRESS_API_KEY }}"}
         run: |
           pip install pyyaml
-          python scripts/refresh.py ${{ github.event.schedule == '7 11,16,18,22 * * *' && '--week' || github.event.schedule == '39 2,14,21 * * *' && '--backup' || inputs.outlines && format('--outlines {0}', inputs.outlines) || '' }}
+          python scripts/refresh.py ${{ (github.event.schedule == '7 11,16,18,22 * * *' || inputs.week) && '--week' || github.event_name == 'schedule' && '--backup' || inputs.outlines && format('--outlines {0}', inputs.outlines) || '' }}
           git config user.name "data refresh"
           git config user.email "actions@users.noreply.github.com"
           git add -A site/data alerts-queue.json last-full.json

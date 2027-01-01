@@ -98,3 +98,13 @@ Most bills show the usual five steps. A bill that failed a vote, was blocked in 
 ## Issue areas
 
 Bills and votes are sorted into 20 areas by title words, committee and the Library of Congress's own subject for each bill, which the refresh reads. The rules are at the top of `scripts/transform.py`. To correct one bill, pick its topics in the admin form; your choice wins.
+
+## Starting updates on time
+
+GitHub's own schedule can start hours late. `supabase-timer.sql` makes the Supabase project start the updates instead, at 8:09 a.m., 3:09 p.m. and 8:09 p.m. Eastern.
+
+1. Make a fine-grained GitHub key for this repository only, with **Actions: Read and write**.
+2. In Supabase, save it in Vault under the name `github_timer`.
+3. Run `supabase-timer.sql` in the SQL Editor.
+
+When the key expires, make a new one and replace the value in Vault. GitHub's schedule fills in until then.
